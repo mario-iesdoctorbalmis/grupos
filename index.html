@@ -211,12 +211,12 @@
               id="groupPrefixInput"
               class="input"
               type="text"
-              value="G"
-              placeholder="Ej: G, Equipo , UD3-G..."
+              value="UTX - "
+              placeholder="Ej: UTX - , G, Equipo ..."
             >
           </div>
           <p class="help has-text-grey">
-            Se añadirá delante del número de cada grupo (ej. <code>G1</code>, <code>G2</code> o <code>UD3-G1</code>, <code>UD3-G2</code>).
+            Se añadirá delante del número de cada grupo (ej. <code>UTX - 1</code>, <code>UTX - 2</code>...).
           </p>
         </div>
 
@@ -232,6 +232,21 @@
           </div>
           <p class="help has-text-grey">
             Opcional. Si no existe en el curso, Moodle creará este agrupamiento automáticamente y meterá los grupos dentro.
+          </p>
+        </div>
+
+        <div class="field">
+          <label class="label is-size-7" for="csvDelimiterSelect">Delimitador CSV en Moodle</label>
+          <div class="control">
+            <div class="select is-small is-fullwidth">
+              <select id="csvDelimiterSelect">
+                <option value=";" selected>Punto y coma (;) — habitual en Moodle en español / Aules</option>
+                <option value=",">Coma (,)</option>
+              </select>
+            </div>
+          </div>
+          <p class="help has-text-grey">
+            Asegúrate de que coincida con el campo <strong>Delimitador CSV</strong> al subirlo en Moodle.
           </p>
         </div>
 
@@ -279,6 +294,7 @@
     const cancelModalBtn = document.getElementById('cancelModalBtn');
     const groupPrefixInput = document.getElementById('groupPrefixInput');
     const groupingNameInput = document.getElementById('groupingNameInput');
+    const csvDelimiterSelect = document.getElementById('csvDelimiterSelect');
     const includeDescCheckbox = document.getElementById('includeDescCheckbox');
     const csvPreview = document.getElementById('csvPreview');
     const downloadMoodleCsvBtn = document.getElementById('downloadMoodleCsvBtn');
@@ -596,38 +612,42 @@
       }
     });
 
-    function escapeMoodleCsvField(value) {
-      // Según la documentación de Moodle (Importar grupos), las comas dentro del texto se codifican como &#44
-      return String(value)
-        .replace(/[\r\n]+/g, ' ')
-        .replace(/,/g, '&#44')
-        .trim();
+    function escapeMoodleCsvField(value, delimiter) {
+      let cleaned = String(value).replace(/[\r\n]+/g, ' ').trim();
+      if (delimiter === ',') {
+        // Según la documentación de Moodle, las comas dentro del texto se codifican como &#44
+        cleaned = cleaned.replace(/,/g, '&#44');
+      } else {
+        cleaned = cleaned.replace(/;/g, ' ');
+      }
+      return cleaned;
     }
 
     function buildMoodleCsv() {
       const prefix = groupPrefixInput.value;
       const grouping = groupingNameInput.value.trim();
+      const delimiter = csvDelimiterSelect.value;
       const includeDesc = includeDescCheckbox.checked;
 
       const headers = ['groupname'];
       if (grouping.length > 0) headers.push('groupingname');
       if (includeDesc) headers.push('description');
 
-      const rows = [headers.join(',')];
+      const rows = [headers.join(delimiter)];
 
       currentGroups.forEach((members, idx) => {
         if (members.length === 0) return;
 
         const groupName = `${prefix}${idx + 1}`.trim();
-        const row = [escapeMoodleCsvField(groupName)];
+        const row = [escapeMoodleCsvField(groupName, delimiter)];
 
         if (grouping.length > 0) {
-          row.push(escapeMoodleCsvField(grouping));
+          row.push(escapeMoodleCsvField(grouping, delimiter));
         }
         if (includeDesc) {
-          row.push(escapeMoodleCsvField(`Integrantes: ${members.join(' | ')}`));
+          row.push(escapeMoodleCsvField(`Integrantes: ${members.join(' | ')}`, delimiter));
         }
-        rows.push(row.join(','));
+        rows.push(row.join(delimiter));
       });
 
       return rows.join('\n');
@@ -678,6 +698,7 @@
     cancelModalBtn.addEventListener('click', closeMoodleModal);
     groupPrefixInput.addEventListener('input', updateCsvPreview);
     groupingNameInput.addEventListener('input', updateCsvPreview);
+    csvDelimiterSelect.addEventListener('change', updateCsvPreview);
     includeDescCheckbox.addEventListener('change', updateCsvPreview);
     downloadMoodleCsvBtn.addEventListener('click', downloadMoodleCsv);
 
