@@ -205,6 +205,22 @@
       </header>
       <section class="modal-card-body">
         <div class="field">
+          <label class="label" for="groupPrefixInput">Prefijo de los grupos (<code>groupname</code>)</label>
+          <div class="control">
+            <input
+              id="groupPrefixInput"
+              class="input"
+              type="text"
+              value="G"
+              placeholder="Ej: G, Equipo , UD3-G..."
+            >
+          </div>
+          <p class="help has-text-grey">
+            Se añadirá delante del número de cada grupo (ej. <code>G1</code>, <code>G2</code> o <code>UD3-G1</code>, <code>UD3-G2</code>).
+          </p>
+        </div>
+
+        <div class="field">
           <label class="label" for="groupingNameInput">Agrupamiento en Moodle (<code>groupingname</code>)</label>
           <div class="control">
             <input
@@ -215,15 +231,8 @@
             >
           </div>
           <p class="help has-text-grey">
-            Si no existe en el curso, Moodle creará este agrupamiento automáticamente y meterá los grupos dentro (déjalo vacío si no necesitas agrupamiento).
+            Opcional. Si no existe en el curso, Moodle creará este agrupamiento automáticamente y meterá los grupos dentro.
           </p>
-        </div>
-
-        <div class="field">
-          <label class="checkbox is-size-7">
-            <input id="prefixGroupCheckbox" type="checkbox">
-            Usar el agrupamiento como prefijo del grupo (ej. <code>Proyecto 1 - G1</code> para no mezclar con otros grupos del curso)
-          </label>
         </div>
 
         <div class="field">
@@ -268,8 +277,8 @@
     const moodleModalBg = document.getElementById('moodleModalBg');
     const closeModalBtn = document.getElementById('closeModalBtn');
     const cancelModalBtn = document.getElementById('cancelModalBtn');
+    const groupPrefixInput = document.getElementById('groupPrefixInput');
     const groupingNameInput = document.getElementById('groupingNameInput');
-    const prefixGroupCheckbox = document.getElementById('prefixGroupCheckbox');
     const includeDescCheckbox = document.getElementById('includeDescCheckbox');
     const csvPreview = document.getElementById('csvPreview');
     const downloadMoodleCsvBtn = document.getElementById('downloadMoodleCsvBtn');
@@ -587,17 +596,17 @@
       }
     });
 
-    function escapeCsvField(value) {
-      const str = String(value);
-      if (/[",\r\n]/.test(str)) {
-        return `"${str.replace(/"/g, '""')}"`;
-      }
-      return str;
+    function escapeMoodleCsvField(value) {
+      // Según la documentación de Moodle (Importar grupos), las comas dentro del texto se codifican como &#44
+      return String(value)
+        .replace(/[\r\n]+/g, ' ')
+        .replace(/,/g, '&#44')
+        .trim();
     }
 
     function buildMoodleCsv() {
+      const prefix = groupPrefixInput.value;
       const grouping = groupingNameInput.value.trim();
-      const usePrefix = prefixGroupCheckbox.checked && grouping.length > 0;
       const includeDesc = includeDescCheckbox.checked;
 
       const headers = ['groupname'];
@@ -607,15 +616,16 @@
       const rows = [headers.join(',')];
 
       currentGroups.forEach((members, idx) => {
-        const baseGroupName = `G${idx + 1}`;
-        const groupName = usePrefix ? `${grouping} - ${baseGroupName}` : baseGroupName;
+        if (members.length === 0) return;
 
-        const row = [escapeCsvField(groupName)];
+        const groupName = `${prefix}${idx + 1}`.trim();
+        const row = [escapeMoodleCsvField(groupName)];
+
         if (grouping.length > 0) {
-          row.push(escapeCsvField(grouping));
+          row.push(escapeMoodleCsvField(grouping));
         }
         if (includeDesc) {
-          row.push(escapeCsvField(`Integrantes: ${members.join(' | ')}`));
+          row.push(escapeMoodleCsvField(`Integrantes: ${members.join(' | ')}`));
         }
         rows.push(row.join(','));
       });
@@ -632,7 +642,7 @@
       if (!currentGroups.length) return;
       updateCsvPreview();
       moodleModal.classList.add('is-active');
-      setTimeout(() => groupingNameInput.focus(), 50);
+      setTimeout(() => groupPrefixInput.focus(), 50);
     }
 
     function closeMoodleModal() {
@@ -666,16 +676,18 @@
     moodleModalBg.addEventListener('click', closeMoodleModal);
     closeModalBtn.addEventListener('click', closeMoodleModal);
     cancelModalBtn.addEventListener('click', closeMoodleModal);
+    groupPrefixInput.addEventListener('input', updateCsvPreview);
     groupingNameInput.addEventListener('input', updateCsvPreview);
-    prefixGroupCheckbox.addEventListener('change', updateCsvPreview);
     includeDescCheckbox.addEventListener('change', updateCsvPreview);
     downloadMoodleCsvBtn.addEventListener('click', downloadMoodleCsv);
 
-    groupingNameInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        downloadMoodleCsv();
-      }
+    [groupPrefixInput, groupingNameInput].forEach(input => {
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          downloadMoodleCsv();
+        }
+      });
     });
 
     document.addEventListener('keydown', (e) => {
