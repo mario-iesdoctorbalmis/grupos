@@ -36,6 +36,15 @@
       width: 1.5rem;
       text-align: right;
     }
+    .csv-preview {
+      font-size: 0.8rem;
+      max-height: 160px;
+      overflow-y: auto;
+      background-color: #f5f7fa;
+      border-radius: 6px;
+      padding: 0.75rem;
+      white-space: pre;
+    }
   </style>
 </head>
 <body>
@@ -118,7 +127,7 @@
           </div>
 
           <div id="resultsContainer" class="is-hidden">
-            <div class="level is-mobile mb-4">
+            <div class="level mb-4">
               <div class="level-left">
                 <div class="level-item">
                   <span id="summaryText" class="has-text-weight-semibold has-text-grey-dark"></span>
@@ -132,6 +141,9 @@
                   <button id="copyBtn" type="button" class="button is-link is-light">
                     Copiar grupos
                   </button>
+                  <button id="moodleCsvBtn" type="button" class="button is-warning is-light">
+                    CSV Moodle
+                  </button>
                 </div>
               </div>
             </div>
@@ -143,6 +155,58 @@
     </div>
   </section>
 
+  <!-- Modal para configurar exportación CSV de Moodle -->
+  <div id="moodleModal" class="modal">
+    <div id="moodleModalBg" class="modal-background"></div>
+    <div class="modal-card">
+      <header class="modal-card-head">
+        <p class="modal-card-title is-size-5 has-text-weight-semibold">Exportar CSV de grupos para Moodle</p>
+        <button id="closeModalBtn" class="delete" aria-label="cerrar" type="button"></button>
+      </header>
+      <section class="modal-card-body">
+        <div class="field">
+          <label class="label" for="groupingNameInput">Agrupamiento en Moodle (<code>groupingname</code>)</label>
+          <div class="control">
+            <input
+              id="groupingNameInput"
+              class="input"
+              type="text"
+              placeholder="Ej: Proyecto 1, Práctica UD3..."
+            >
+          </div>
+          <p class="help has-text-grey">
+            Si no existe en el curso, Moodle creará este agrupamiento automáticamente y meterá los grupos dentro (déjalo vacío si no necesitas agrupamiento).
+          </p>
+        </div>
+
+        <div class="field">
+          <label class="checkbox is-size-7">
+            <input id="prefixGroupCheckbox" type="checkbox">
+            Usar el agrupamiento como prefijo del grupo (ej. <code>Proyecto 1 - G1</code> para no mezclar con otros grupos del curso)
+          </label>
+        </div>
+
+        <div class="field">
+          <label class="checkbox is-size-7">
+            <input id="includeDescCheckbox" type="checkbox" checked>
+            Incluir los integrantes en la descripción del grupo (<code>description</code>)
+          </label>
+        </div>
+
+        <div class="field mt-4">
+          <label class="label is-size-7 has-text-grey">Vista previa del CSV (Participantes → Grupos → Importar grupos)</label>
+          <pre id="csvPreview" class="csv-preview"></pre>
+        </div>
+      </section>
+      <footer class="modal-card-foot is-justify-content-flex-end buttons">
+        <button id="cancelModalBtn" type="button" class="button">Cancelar</button>
+        <button id="downloadMoodleCsvBtn" type="button" class="button is-primary has-text-weight-semibold">
+          Descargar CSV
+        </button>
+      </footer>
+    </div>
+  </div>
+
   <script>
     const namesInput = document.getElementById('namesInput');
     const nameCountTag = document.getElementById('nameCountTag');
@@ -151,6 +215,7 @@
     const generateBtn = document.getElementById('generateBtn');
     const reshuffleBtn = document.getElementById('reshuffleBtn');
     const copyBtn = document.getElementById('copyBtn');
+    const moodleCsvBtn = document.getElementById('moodleCsvBtn');
     const exampleBtn = document.getElementById('exampleBtn');
     const clearBtn = document.getElementById('clearBtn');
     const errorNotification = document.getElementById('errorNotification');
@@ -158,6 +223,16 @@
     const resultsContainer = document.getElementById('resultsContainer');
     const summaryText = document.getElementById('summaryText');
     const groupsGrid = document.getElementById('groupsGrid');
+
+    const moodleModal = document.getElementById('moodleModal');
+    const moodleModalBg = document.getElementById('moodleModalBg');
+    const closeModalBtn = document.getElementById('closeModalBtn');
+    const cancelModalBtn = document.getElementById('cancelModalBtn');
+    const groupingNameInput = document.getElementById('groupingNameInput');
+    const prefixGroupCheckbox = document.getElementById('prefixGroupCheckbox');
+    const includeDescCheckbox = document.getElementById('includeDescCheckbox');
+    const csvPreview = document.getElementById('csvPreview');
+    const downloadMoodleCsvBtn = document.getElementById('downloadMoodleCsvBtn');
 
     let currentGroups = [];
 
@@ -240,7 +315,7 @@
 
         const title = document.createElement('h2');
         title.className = 'title is-5 mb-0';
-        title.textContent = `Equipo ${idx + 1}`;
+        title.textContent = `G${idx + 1}`;
 
         const badge = document.createElement('span');
         badge.className = 'tag is-primary is-light';
@@ -367,6 +442,103 @@
         }, 1800);
       } catch {
         showError('No se pudo copiar automáticamente al portapapeles.');
+      }
+    });
+
+    function escapeCsvField(value) {
+      const str = String(value);
+      if (/[",\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    }
+
+    function buildMoodleCsv() {
+      const grouping = groupingNameInput.value.trim();
+      const usePrefix = prefixGroupCheckbox.checked && grouping.length > 0;
+      const includeDesc = includeDescCheckbox.checked;
+
+      const headers = ['groupname'];
+      if (grouping.length > 0) headers.push('groupingname');
+      if (includeDesc) headers.push('description');
+
+      const rows = [headers.join(',')];
+
+      currentGroups.forEach((members, idx) => {
+        const baseGroupName = `G${idx + 1}`;
+        const groupName = usePrefix ? `${grouping} - ${baseGroupName}` : baseGroupName;
+
+        const row = [escapeCsvField(groupName)];
+        if (grouping.length > 0) {
+          row.push(escapeCsvField(grouping));
+        }
+        if (includeDesc) {
+          row.push(escapeCsvField(`Integrantes: ${members.join(' | ')}`));
+        }
+        rows.push(row.join(','));
+      });
+
+      return rows.join('\n');
+    }
+
+    function updateCsvPreview() {
+      if (!currentGroups.length) return;
+      csvPreview.textContent = buildMoodleCsv();
+    }
+
+    function openMoodleModal() {
+      if (!currentGroups.length) return;
+      updateCsvPreview();
+      moodleModal.classList.add('is-active');
+      setTimeout(() => groupingNameInput.focus(), 50);
+    }
+
+    function closeMoodleModal() {
+      moodleModal.classList.remove('is-active');
+    }
+
+    function downloadMoodleCsv() {
+      if (!currentGroups.length) return;
+      // Sin BOM UTF-8 para evitar el error '"groupname" is not a valid field name' en Moodle
+      const csvContent = buildMoodleCsv();
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+
+      const grouping = groupingNameInput.value.trim();
+      const slug = grouping
+        ? '-' + grouping.toLowerCase().replace(/[^a-z0-9áéíóúñü]+/gi, '-').replace(/^-+|-+$/g, '')
+        : '';
+
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `grupos-moodle${slug}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      closeMoodleModal();
+    }
+
+    moodleCsvBtn.addEventListener('click', openMoodleModal);
+    moodleModalBg.addEventListener('click', closeMoodleModal);
+    closeModalBtn.addEventListener('click', closeMoodleModal);
+    cancelModalBtn.addEventListener('click', closeMoodleModal);
+    groupingNameInput.addEventListener('input', updateCsvPreview);
+    prefixGroupCheckbox.addEventListener('change', updateCsvPreview);
+    includeDescCheckbox.addEventListener('change', updateCsvPreview);
+    downloadMoodleCsvBtn.addEventListener('click', downloadMoodleCsv);
+
+    groupingNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        downloadMoodleCsv();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && moodleModal.classList.contains('is-active')) {
+        closeMoodleModal();
       }
     });
   </script>
