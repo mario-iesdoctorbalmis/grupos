@@ -353,8 +353,8 @@
     copyBtn.addEventListener('click', async () => {
       if (!currentGroups.length) return;
       const text = currentGroups
-        .map((members, i) => `Equipo ${i + 1} (${members.length}):\n` + members.map(m => `  - ${m}`).join('\n'))
-        .join('\n\n');
+        .flatMap((members, i) => members.map(m => `G${i + 1}\t${m}`))
+        .join('\n');
 
       try {
         await navigator.clipboard.writeText(text);
