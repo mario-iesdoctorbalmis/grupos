@@ -20,11 +20,48 @@
       box-shadow: 0 0.5em 1em -0.125em rgba(10, 10, 10, 0.12);
     }
     .member-item {
-      padding: 0.45rem 0;
+      padding: 0.45rem 0.35rem;
       border-bottom: 1px solid #f0f2f5;
       display: flex;
       align-items: center;
       gap: 0.5rem;
+      cursor: grab;
+      border-radius: 4px;
+      transition: background-color 0.12s ease, opacity 0.12s ease;
+    }
+    .member-item:hover {
+      background-color: #f8fafc;
+    }
+    .member-item:active {
+      cursor: grabbing;
+    }
+    .member-item.is-dragging {
+      opacity: 0.45;
+      background-color: #eef3fc;
+    }
+    .member-item.drop-above {
+      box-shadow: inset 0 2px 0 0 var(--bulma-primary);
+    }
+    .member-item.drop-below {
+      box-shadow: inset 0 -2px 0 0 var(--bulma-primary);
+    }
+    .drag-handle {
+      color: #b5b5b5;
+      font-size: 0.85rem;
+      line-height: 1;
+      user-select: none;
+    }
+    .group-card.is-drag-over {
+      box-shadow: 0 0 0 2px var(--bulma-primary), 0 0.5em 1em -0.125em rgba(10, 10, 10, 0.12);
+      background-color: #f9fcff;
+    }
+    .empty-group-drop {
+      padding: 1rem 0.5rem;
+      border: 1px dashed #dbdbdb;
+      border-radius: 6px;
+      text-align: center;
+      color: #999;
+      font-size: 0.85rem;
     }
     .member-item:last-child {
       border-bottom: none;
@@ -148,6 +185,9 @@
               </div>
             </div>
 
+            <p class="help has-text-grey mb-3">
+              Arrastra y suelta cualquier nombre entre grupos para reorganizarlos.
+            </p>
             <div id="groupsGrid" class="columns is-multiline"></div>
           </div>
         </div>
@@ -235,6 +275,7 @@
     const downloadMoodleCsvBtn = document.getElementById('downloadMoodleCsvBtn');
 
     let currentGroups = [];
+    let draggedItem = null;
 
     function parseNames(rawText) {
       return rawText
@@ -300,6 +341,29 @@
       errorNotification.classList.add('is-hidden');
     }
 
+    function clearDropIndicators() {
+      document.querySelectorAll('.group-card.is-drag-over').forEach(el => el.classList.remove('is-drag-over'));
+      document.querySelectorAll('.member-item.drop-above, .member-item.drop-below').forEach(el => {
+        el.classList.remove('drop-above', 'drop-below');
+      });
+    }
+
+    function moveMember(fromGroupIdx, fromMemberIdx, toGroupIdx, toMemberIdx) {
+      if (fromGroupIdx === toGroupIdx && (fromMemberIdx === toMemberIdx || fromMemberIdx + 1 === toMemberIdx)) {
+        return;
+      }
+
+      const [moved] = currentGroups[fromGroupIdx].splice(fromMemberIdx, 1);
+      let insertIdx = toMemberIdx;
+      if (fromGroupIdx === toGroupIdx && fromMemberIdx < toMemberIdx) {
+        insertIdx -= 1;
+      }
+      currentGroups[toGroupIdx].splice(insertIdx, 0, moved);
+
+      const totalParticipants = currentGroups.reduce((sum, g) => sum + g.length, 0);
+      renderGroups(currentGroups, totalParticipants);
+    }
+
     function renderGroups(groups, totalParticipants) {
       groupsGrid.innerHTML = '';
 
@@ -309,6 +373,55 @@
 
         const card = document.createElement('div');
         card.className = 'box group-card';
+        card.dataset.groupIdx = idx;
+
+        card.addEventListener('dragover', (e) => {
+          if (!draggedItem) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          card.classList.add('is-drag-over');
+
+          const targetItem = e.target.closest('.member-item');
+          document.querySelectorAll('.member-item.drop-above, .member-item.drop-below').forEach(el => {
+            if (el !== targetItem) el.classList.remove('drop-above', 'drop-below');
+          });
+
+          if (targetItem && card.contains(targetItem)) {
+            const rect = targetItem.getBoundingClientRect();
+            const isAfter = e.clientY > rect.top + rect.height / 2;
+            targetItem.classList.toggle('drop-above', !isAfter);
+            targetItem.classList.toggle('drop-below', isAfter);
+          }
+        });
+
+        card.addEventListener('dragleave', (e) => {
+          if (!card.contains(e.relatedTarget)) {
+            card.classList.remove('is-drag-over');
+            card.querySelectorAll('.member-item').forEach(el => {
+              el.classList.remove('drop-above', 'drop-below');
+            });
+          }
+        });
+
+        card.addEventListener('drop', (e) => {
+          if (!draggedItem) return;
+          e.preventDefault();
+          const { fromGroupIdx, fromMemberIdx } = draggedItem;
+          draggedItem = null;
+
+          const targetItem = e.target.closest('.member-item');
+          let toMemberIdx = currentGroups[idx].length;
+
+          if (targetItem && card.contains(targetItem)) {
+            const targetIdx = parseInt(targetItem.dataset.memberIdx, 10);
+            const rect = targetItem.getBoundingClientRect();
+            const isAfter = e.clientY > rect.top + rect.height / 2;
+            toMemberIdx = isAfter ? targetIdx + 1 : targetIdx;
+          }
+
+          clearDropIndicators();
+          moveMember(fromGroupIdx, fromMemberIdx, idx, toMemberIdx);
+        });
 
         const header = document.createElement('div');
         header.className = 'is-flex is-justify-content-space-between is-align-items-center mb-3';
@@ -325,21 +438,50 @@
         header.appendChild(badge);
 
         const list = document.createElement('div');
-        members.forEach((member, mIdx) => {
-          const item = document.createElement('div');
-          item.className = 'member-item';
+        if (members.length === 0) {
+          const emptyDrop = document.createElement('div');
+          emptyDrop.className = 'empty-group-drop';
+          emptyDrop.textContent = 'Suelta aquí para añadir integrantes';
+          list.appendChild(emptyDrop);
+        } else {
+          members.forEach((member, mIdx) => {
+            const item = document.createElement('div');
+            item.className = 'member-item';
+            item.draggable = true;
+            item.dataset.groupIdx = idx;
+            item.dataset.memberIdx = mIdx;
 
-          const num = document.createElement('span');
-          num.className = 'member-index';
-          num.textContent = `${mIdx + 1}.`;
+            item.addEventListener('dragstart', (e) => {
+              draggedItem = { fromGroupIdx: idx, fromMemberIdx: mIdx };
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('text/plain', member);
+              requestAnimationFrame(() => item.classList.add('is-dragging'));
+            });
 
-          const text = document.createElement('span');
-          text.textContent = member;
+            item.addEventListener('dragend', () => {
+              draggedItem = null;
+              item.classList.remove('is-dragging');
+              clearDropIndicators();
+            });
 
-          item.appendChild(num);
-          item.appendChild(text);
-          list.appendChild(item);
-        });
+            const handle = document.createElement('span');
+            handle.className = 'drag-handle';
+            handle.textContent = '⋮⋮';
+            handle.title = 'Arrastrar';
+
+            const num = document.createElement('span');
+            num.className = 'member-index';
+            num.textContent = `${mIdx + 1}.`;
+
+            const text = document.createElement('span');
+            text.textContent = member;
+
+            item.appendChild(handle);
+            item.appendChild(num);
+            item.appendChild(text);
+            list.appendChild(item);
+          });
+        }
 
         card.appendChild(header);
         card.appendChild(list);
