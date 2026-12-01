@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Generador de Grupos</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@1.0.2/css/bulma.min.css">
+  <style>
+    body {
+      min-height: 100vh;
+      background-color: #f5f7fa;
+    }
+    .group-card {
+      height: 100%;
+      border-top: 4px solid var(--bulma-primary);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .group-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 0.5em 1em -0.125em rgba(10, 10, 10, 0.12);
+    }
+    .member-item {
+      padding: 0.45rem 0;
+      border-bottom: 1px solid #f0f2f5;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .member-item:last-child {
+      border-bottom: none;
+    }
+    .member-index {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #7a7a7a;
+      width: 1.5rem;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+  <section class="section">
+    <div class="container">
+      <!-- Cabecera -->
+      <div class="mb-5 has-text-centered">
+        <h1 class="title is-3 mb-2">Generador de Grupos</h1>
+        <p class="subtitle is-6 has-text-grey">
+          Introduce el listado de nombres y genera equipos al azar de forma rápida
+        </p>
+      </div>
+
+      <div class="columns is-variable is-6">
+        <!-- Panel de entrada -->
+        <div class="column is-4-desktop is-5-tablet">
+          <div class="box">
+            <div class="field">
+              <div class="is-flex is-justify-content-space-between is-align-items-center mb-2">
+                <label class="label mb-0" for="namesInput">Listado de nombres</label>
+                <span id="nameCountTag" class="tag is-info is-light">0 nombres</span>
+              </div>
+              <div class="control">
+                <textarea
+                  id="namesInput"
+                  class="textarea"
+                  rows="11"
+                  placeholder="Escribe o pega un nombre por línea...&#10;&#10;Ana García&#10;Carlos Pérez&#10;Lucía Fernández&#10;Mateo López"
+                ></textarea>
+              </div>
+              <div class="is-flex is-justify-content-space-between mt-2">
+                <button id="exampleBtn" type="button" class="button is-small is-ghost px-0">
+                  Cargar ejemplo
+                </button>
+                <button id="clearBtn" type="button" class="button is-small is-ghost has-text-danger px-0">
+                  Limpiar
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="label" for="groupSizeSelect">Integrantes por grupo</label>
+              <div class="control">
+                <div class="select is-fullwidth">
+                  <select id="groupSizeSelect">
+                    <option value="auto" selected>Auto (equitativo)</option>
+                    <option value="2">2 integrantes</option>
+                    <option value="3">3 integrantes</option>
+                    <option value="4">4 integrantes</option>
+                    <option value="5">5 integrantes</option>
+                    <option value="6">6 integrantes</option>
+                  </select>
+                </div>
+              </div>
+              <p id="modeHelp" class="help has-text-grey mt-2">
+                Reparte los participantes en equipos equilibrados (igual tamaño o ±1).
+              </p>
+            </div>
+
+            <div class="field mt-4">
+              <div class="control">
+                <button id="generateBtn" type="button" class="button is-primary is-fullwidth has-text-weight-semibold">
+                  Generar grupos
+                </button>
+              </div>
+            </div>
+
+            <div id="errorNotification" class="notification is-warning is-light is-hidden mt-3 py-3 px-4 is-size-7">
+            </div>
+          </div>
+        </div>
+
+        <!-- Panel de resultados -->
+        <div class="column is-8-desktop is-7-tablet">
+          <div id="emptyState" class="box has-text-centered py-6">
+            <p class="has-text-grey is-size-5 mb-2">Aún no se han generado grupos</p>
+            <p class="has-text-grey-light is-size-6">
+              Añade al menos 2 nombres a la izquierda y pulsa <strong>Generar grupos</strong>.
+            </p>
+          </div>
+
+          <div id="resultsContainer" class="is-hidden">
+            <div class="level is-mobile mb-4">
+              <div class="level-left">
+                <div class="level-item">
+                  <span id="summaryText" class="has-text-weight-semibold has-text-grey-dark"></span>
+                </div>
+              </div>
+              <div class="level-right">
+                <div class="level-item buttons are-small">
+                  <button id="reshuffleBtn" type="button" class="button is-light">
+                    Volver a mezclar
+                  </button>
+                  <button id="copyBtn" type="button" class="button is-link is-light">
+                    Copiar grupos
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div id="groupsGrid" class="columns is-multiline"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const namesInput = document.getElementById('namesInput');
+    const nameCountTag = document.getElementById('nameCountTag');
+    const groupSizeSelect = document.getElementById('groupSizeSelect');
+    const modeHelp = document.getElementById('modeHelp');
+    const generateBtn = document.getElementById('generateBtn');
+    const reshuffleBtn = document.getElementById('reshuffleBtn');
+    const copyBtn = document.getElementById('copyBtn');
+    const exampleBtn = document.getElementById('exampleBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const errorNotification = document.getElementById('errorNotification');
+    const emptyState = document.getElementById('emptyState');
+    const resultsContainer = document.getElementById('resultsContainer');
+    const summaryText = document.getElementById('summaryText');
+    const groupsGrid = document.getElementById('groupsGrid');
+
+    let currentGroups = [];
+
+    function parseNames(rawText) {
+      return rawText
+        .split(/\r?\n/)
+        .map(name => name.trim())
+        .filter(name => name.length > 0);
+    }
+
+    function updateNameCount() {
+      const count = parseNames(namesInput.value).length;
+      nameCountTag.textContent = count === 1 ? '1 nombre' : `${count} nombres`;
+    }
+
+    function shuffleArray(items) {
+      const arr = [...items];
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+      }
+      return arr;
+    }
+
+    /**
+     * Calcula el número óptimo de equipos en modo "auto" para que queden equitativos.
+     * Prioriza divisiones exactas de 4, 5, 3 o 6 integrantes; si no es divisible,
+     * reparte equitativamente en torno a 4 integrantes (diferencia máxima de 1).
+     */
+    function calculateAutoGroupCount(total) {
+      if (total <= 3) return 1;
+
+      const preferredExactSizes = [4, 5, 3, 6];
+      for (const size of preferredExactSizes) {
+        if (total % size === 0 && total / size >= 2) {
+          return total / size;
+        }
+      }
+
+      return Math.max(2, Math.round(total / 4));
+    }
+
+    function distributeEquitably(shuffledNames, groupCount) {
+      const groups = Array.from({ length: groupCount }, () => []);
+      shuffledNames.forEach((name, index) => {
+        groups[index % groupCount].push(name);
+      });
+      return groups;
+    }
+
+    function chunkByFixedSize(shuffledNames, size) {
+      const groups = [];
+      for (let i = 0; i < shuffledNames.length; i += size) {
+        groups.push(shuffledNames.slice(i, i + size));
+      }
+      return groups;
+    }
+
+    function showError(message) {
+      errorNotification.textContent = message;
+      errorNotification.classList.remove('is-hidden');
+    }
+
+    function hideError() {
+      errorNotification.classList.add('is-hidden');
+    }
+
+    function renderGroups(groups, totalParticipants) {
+      groupsGrid.innerHTML = '';
+
+      groups.forEach((members, idx) => {
+        const col = document.createElement('div');
+        col.className = 'column is-6-desktop is-12-tablet';
+
+        const card = document.createElement('div');
+        card.className = 'box group-card';
+
+        const header = document.createElement('div');
+        header.className = 'is-flex is-justify-content-space-between is-align-items-center mb-3';
+
+        const title = document.createElement('h2');
+        title.className = 'title is-5 mb-0';
+        title.textContent = `Equipo ${idx + 1}`;
+
+        const badge = document.createElement('span');
+        badge.className = 'tag is-primary is-light';
+        badge.textContent = members.length === 1 ? '1 integrante' : `${members.length} integrantes`;
+
+        header.appendChild(title);
+        header.appendChild(badge);
+
+        const list = document.createElement('div');
+        members.forEach((member, mIdx) => {
+          const item = document.createElement('div');
+          item.className = 'member-item';
+
+          const num = document.createElement('span');
+          num.className = 'member-index';
+          num.textContent = `${mIdx + 1}.`;
+
+          const text = document.createElement('span');
+          text.textContent = member;
+
+          item.appendChild(num);
+          item.appendChild(text);
+          list.appendChild(item);
+        });
+
+        card.appendChild(header);
+        card.appendChild(list);
+        col.appendChild(card);
+        groupsGrid.appendChild(col);
+      });
+
+      const equipoLabel = groups.length === 1 ? 'equipo generado' : 'equipos generados';
+      summaryText.textContent = `${groups.length} ${equipoLabel} · ${totalParticipants} participantes`;
+
+      emptyState.classList.add('is-hidden');
+      resultsContainer.classList.remove('is-hidden');
+    }
+
+    function generateGroups() {
+      hideError();
+      const names = parseNames(namesInput.value);
+
+      if (names.length < 2) {
+        showError('Introduce al menos 2 nombres (uno por línea) para formar grupos.');
+        return;
+      }
+
+      const shuffled = shuffleArray(names);
+      const mode = groupSizeSelect.value;
+
+      if (mode === 'auto') {
+        const groupCount = calculateAutoGroupCount(shuffled.length);
+        currentGroups = distributeEquitably(shuffled, groupCount);
+      } else {
+        const size = parseInt(mode, 10);
+        currentGroups = chunkByFixedSize(shuffled, size);
+      }
+
+      renderGroups(currentGroups, names.length);
+    }
+
+    namesInput.addEventListener('input', updateNameCount);
+
+    groupSizeSelect.addEventListener('change', () => {
+      if (groupSizeSelect.value === 'auto') {
+        modeHelp.textContent = 'Reparte los participantes en equipos equilibrados (igual tamaño o ±1).';
+      } else {
+        modeHelp.textContent = `Agrupa de ${groupSizeSelect.value} en ${groupSizeSelect.value} participantes al azar.`;
+      }
+      if (parseNames(namesInput.value).length >= 2 && currentGroups.length > 0) {
+        generateGroups();
+      }
+    });
+
+    generateBtn.addEventListener('click', generateGroups);
+    reshuffleBtn.addEventListener('click', generateGroups);
+
+    exampleBtn.addEventListener('click', () => {
+      const sampleNames = [
+        'Alejandro Martínez',
+        'Beatriz Gómez',
+        'Carlos Ruiz',
+        'Daniela Navarro',
+        'Eduardo Torres',
+        'Elena Molina',
+        'Hugo Serrano',
+        'Irene Castro',
+        'Javier Ortega',
+        'Lucía Romero',
+        'Martín Delgado',
+        'Paula Vega',
+        'Sofía Morales',
+        'Valeria Gil'
+      ];
+      namesInput.value = sampleNames.join('\n');
+      updateNameCount();
+      generateGroups();
+    });
+
+    clearBtn.addEventListener('click', () => {
+      namesInput.value = '';
+      currentGroups = [];
+      updateNameCount();
+      hideError();
+      resultsContainer.classList.add('is-hidden');
+      emptyState.classList.remove('is-hidden');
+      namesInput.focus();
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      if (!currentGroups.length) return;
+      const text = currentGroups
+        .map((members, i) => `Equipo ${i + 1} (${members.length}):\n` + members.map(m => `  - ${m}`).join('\n'))
+        .join('\n\n');
+
+      try {
+        await navigator.clipboard.writeText(text);
+        const originalText = copyBtn.textContent;
+        copyBtn.textContent = '¡Copiado!';
+        copyBtn.classList.replace('is-link', 'is-success');
+        setTimeout(() => {
+          copyBtn.textContent = originalText;
+          copyBtn.classList.replace('is-success', 'is-link');
+        }, 1800);
+      } catch {
+        showError('No se pudo copiar automáticamente al portapapeles.');
+      }
+    });
+  </script>
+</body>
+</html>
