@@ -149,6 +149,34 @@
               </div>
             </div>
 
+            <hr class="my-4">
+
+            <div class="field">
+              <label class="label" for="reviewersCountSelect">Revisión de pares (revisores por alumno)</label>
+              <div class="control">
+                <div class="select is-fullwidth">
+                  <select id="reviewersCountSelect">
+                    <option value="2" selected>2 revisores</option>
+                    <option value="3">3 revisores</option>
+                    <option value="4">4 revisores</option>
+                    <option value="5">5 revisores</option>
+                    <option value="6">6 revisores</option>
+                  </select>
+                </div>
+              </div>
+              <p class="help has-text-grey mt-2">
+                Cada alumno recibe y realiza exactamente el mismo número de revisiones (sin autorrevisión).
+              </p>
+            </div>
+
+            <div class="field mt-3">
+              <div class="control">
+                <button id="generatePeerReviewBtn" type="button" class="button is-info is-fullwidth has-text-weight-semibold">
+                  Generar revisión de pares
+                </button>
+              </div>
+            </div>
+
             <div id="errorNotification" class="notification is-warning is-light is-hidden mt-3 py-3 px-4 is-size-7">
             </div>
           </div>
@@ -189,6 +217,35 @@
               Arrastra y suelta cualquier nombre entre grupos para reorganizarlos.
             </p>
             <div id="groupsGrid" class="columns is-multiline"></div>
+          </div>
+
+          <div id="peerReviewContainer" class="is-hidden">
+            <div class="level mb-4">
+              <div class="level-left">
+                <div class="level-item">
+                  <span id="peerReviewSummary" class="has-text-weight-semibold has-text-grey-dark"></span>
+                </div>
+              </div>
+              <div class="level-right">
+                <div class="level-item buttons are-small">
+                  <button id="reshufflePeerReviewBtn" type="button" class="button is-light">
+                    Volver a mezclar
+                  </button>
+                  <button id="copyPeerReviewBtn" type="button" class="button is-link is-light">
+                    Copiar revisores
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="box p-0">
+              <div class="table-container">
+                <table class="table is-fullwidth is-striped is-hoverable mb-0">
+                  <thead id="peerReviewHead"></thead>
+                  <tbody id="peerReviewBody"></tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -289,6 +346,15 @@
     const summaryText = document.getElementById('summaryText');
     const groupsGrid = document.getElementById('groupsGrid');
 
+    const reviewersCountSelect = document.getElementById('reviewersCountSelect');
+    const generatePeerReviewBtn = document.getElementById('generatePeerReviewBtn');
+    const peerReviewContainer = document.getElementById('peerReviewContainer');
+    const peerReviewSummary = document.getElementById('peerReviewSummary');
+    const reshufflePeerReviewBtn = document.getElementById('reshufflePeerReviewBtn');
+    const copyPeerReviewBtn = document.getElementById('copyPeerReviewBtn');
+    const peerReviewHead = document.getElementById('peerReviewHead');
+    const peerReviewBody = document.getElementById('peerReviewBody');
+
     const moodleModal = document.getElementById('moodleModal');
     const moodleModalBg = document.getElementById('moodleModalBg');
     const closeModalBtn = document.getElementById('closeModalBtn');
@@ -301,6 +367,7 @@
     const downloadMoodleCsvBtn = document.getElementById('downloadMoodleCsvBtn');
 
     let currentGroups = [];
+    let currentPeerReviews = [];
     let draggedItem = null;
 
     function parseNames(rawText) {
@@ -519,6 +586,7 @@
       summaryText.textContent = `${groups.length} ${equipoLabel} · ${totalParticipants} participantes`;
 
       emptyState.classList.add('is-hidden');
+      peerReviewContainer.classList.add('is-hidden');
       resultsContainer.classList.remove('is-hidden');
     }
 
@@ -586,9 +654,11 @@
     clearBtn.addEventListener('click', () => {
       namesInput.value = '';
       currentGroups = [];
+      currentPeerReviews = [];
       updateNameCount();
       hideError();
       resultsContainer.classList.add('is-hidden');
+      peerReviewContainer.classList.add('is-hidden');
       emptyState.classList.remove('is-hidden');
       namesInput.focus();
     });
@@ -607,6 +677,135 @@
         setTimeout(() => {
           copyBtn.textContent = originalText;
           copyBtn.classList.replace('is-success', 'is-link');
+        }, 1800);
+      } catch {
+        showError('No se pudo copiar automáticamente al portapapeles.');
+      }
+    });
+
+    /**
+     * Genera asignaciones de revisión de pares equilibradas:
+     * - Nadie se revisa a sí mismo.
+     * - Todos los revisores asignados a un alumno son distintos.
+     * - Cada alumno recibe exactamente `reviewerCount` revisiones y realiza exactamente `reviewerCount`.
+     * - Cuando es posible (N >= 2k + 1), evita también revisiones recíprocas (A <-> B).
+     */
+    function buildPeerReviewAssignments(names, reviewerCount) {
+      const n = names.length;
+      const shuffledIndices = shuffleArray(Array.from({ length: n }, (_, i) => i));
+
+      let offsets = [];
+      if (n >= 2 * reviewerCount + 1) {
+        const half = Math.floor((n - 1) / 2);
+        const baseOffsets = shuffleArray(Array.from({ length: half }, (_, i) => i + 1)).slice(0, reviewerCount);
+        offsets = baseOffsets.map(d => (Math.random() < 0.5 ? d : n - d));
+      } else {
+        offsets = shuffleArray(Array.from({ length: n - 1 }, (_, i) => i + 1)).slice(0, reviewerCount);
+      }
+
+      const assignmentsByOrigIdx = new Array(n);
+      for (let pos = 0; pos < n; pos++) {
+        const studentIdx = shuffledIndices[pos];
+        const reviewers = shuffleArray(
+          offsets.map(d => names[shuffledIndices[(pos + d) % n]])
+        );
+        assignmentsByOrigIdx[studentIdx] = {
+          student: names[studentIdx],
+          reviewers
+        };
+      }
+
+      return assignmentsByOrigIdx;
+    }
+
+    function renderPeerReviews(assignments, reviewerCount) {
+      peerReviewHead.innerHTML = '';
+      peerReviewBody.innerHTML = '';
+
+      const headRow = document.createElement('tr');
+      const thNum = document.createElement('th');
+      thNum.textContent = '#';
+      thNum.style.width = '3rem';
+      headRow.appendChild(thNum);
+
+      const thStudent = document.createElement('th');
+      thStudent.textContent = 'Alumno';
+      headRow.appendChild(thStudent);
+
+      for (let r = 1; r <= reviewerCount; r++) {
+        const thRev = document.createElement('th');
+        thRev.textContent = `Revisor ${r}`;
+        headRow.appendChild(thRev);
+      }
+      peerReviewHead.appendChild(headRow);
+
+      assignments.forEach((entry, idx) => {
+        const tr = document.createElement('tr');
+
+        const tdNum = document.createElement('td');
+        tdNum.className = 'has-text-grey';
+        tdNum.textContent = idx + 1;
+        tr.appendChild(tdNum);
+
+        const tdStudent = document.createElement('td');
+        tdStudent.className = 'has-text-weight-semibold';
+        tdStudent.textContent = entry.student;
+        tr.appendChild(tdStudent);
+
+        entry.reviewers.forEach(reviewer => {
+          const tdRev = document.createElement('td');
+          tdRev.textContent = reviewer;
+          tr.appendChild(tdRev);
+        });
+
+        peerReviewBody.appendChild(tr);
+      });
+
+      peerReviewSummary.textContent = `${assignments.length} alumnos · ${reviewerCount} revisores por alumno`;
+
+      emptyState.classList.add('is-hidden');
+      resultsContainer.classList.add('is-hidden');
+      peerReviewContainer.classList.remove('is-hidden');
+    }
+
+    function generatePeerReviews() {
+      hideError();
+      const names = parseNames(namesInput.value);
+      const reviewerCount = parseInt(reviewersCountSelect.value, 10);
+
+      if (names.length < reviewerCount + 1) {
+        showError(`Se necesitan al menos ${reviewerCount + 1} alumnos para asignar ${reviewerCount} revisores por alumno.`);
+        return;
+      }
+
+      currentPeerReviews = buildPeerReviewAssignments(names, reviewerCount);
+      renderPeerReviews(currentPeerReviews, reviewerCount);
+    }
+
+    generatePeerReviewBtn.addEventListener('click', generatePeerReviews);
+    reshufflePeerReviewBtn.addEventListener('click', generatePeerReviews);
+
+    reviewersCountSelect.addEventListener('change', () => {
+      if (!peerReviewContainer.classList.contains('is-hidden')) {
+        generatePeerReviews();
+      }
+    });
+
+    copyPeerReviewBtn.addEventListener('click', async () => {
+      if (!currentPeerReviews.length) return;
+      const reviewerCount = currentPeerReviews[0].reviewers.length;
+      const header = ['Alumno', ...Array.from({ length: reviewerCount }, (_, i) => `Revisor ${i + 1}`)].join('\t');
+      const lines = currentPeerReviews.map(entry => [entry.student, ...entry.reviewers].join('\t'));
+      const text = [header, ...lines].join('\n');
+
+      try {
+        await navigator.clipboard.writeText(text);
+        const originalText = copyPeerReviewBtn.textContent;
+        copyPeerReviewBtn.textContent = '¡Copiado!';
+        copyPeerReviewBtn.classList.replace('is-link', 'is-success');
+        setTimeout(() => {
+          copyPeerReviewBtn.textContent = originalText;
+          copyPeerReviewBtn.classList.replace('is-success', 'is-link');
         }, 1800);
       } catch {
         showError('No se pudo copiar automáticamente al portapapeles.');
