@@ -90,6 +90,21 @@
       color: #0b4f71;
       font-weight: 600;
     }
+    .history-item {
+      padding: 0.65rem 0.75rem;
+      border-bottom: 1px solid #f0f2f5;
+      border-radius: 6px;
+      transition: background-color 0.12s ease;
+    }
+    .history-item:last-child {
+      border-bottom: none;
+    }
+    .history-item:hover {
+      background-color: #f8fafc;
+    }
+    .history-item.is-active-entry {
+      background-color: #eef6ff;
+    }
   </style>
 </head>
 <body>
@@ -273,6 +288,23 @@
           </div>
         </div>
       </div>
+
+      <!-- Historial local de últimos 10 emparejamientos -->
+      <div class="box mt-5">
+        <div class="is-flex is-justify-content-space-between is-align-items-center mb-3">
+          <div class="is-flex is-align-items-center" style="gap: 0.6rem;">
+            <h2 class="title is-5 mb-0">Historial reciente</h2>
+            <span id="historyCountTag" class="tag is-light">0 / 10</span>
+          </div>
+          <button id="clearHistoryBtn" type="button" class="button is-small is-ghost has-text-danger is-hidden">
+            Borrar historial
+          </button>
+        </div>
+        <p id="historyEmptyText" class="has-text-grey is-size-7">
+          Todavía no hay emparejamientos guardados. Los últimos 10 grupos o revisiones de pares se guardarán automáticamente en este navegador.
+        </p>
+        <div id="historyList"></div>
+      </div>
     </div>
   </section>
 
@@ -380,6 +412,11 @@
     const peerReviewHead = document.getElementById('peerReviewHead');
     const peerReviewBody = document.getElementById('peerReviewBody');
 
+    const historyCountTag = document.getElementById('historyCountTag');
+    const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+    const historyEmptyText = document.getElementById('historyEmptyText');
+    const historyList = document.getElementById('historyList');
+
     const moodleModal = document.getElementById('moodleModal');
     const moodleModalBg = document.getElementById('moodleModalBg');
     const closeModalBtn = document.getElementById('closeModalBtn');
@@ -391,8 +428,12 @@
     const csvPreview = document.getElementById('csvPreview');
     const downloadMoodleCsvBtn = document.getElementById('downloadMoodleCsvBtn');
 
+    const HISTORY_STORAGE_KEY = 'generador_grupos_history_v1';
+    const MAX_HISTORY_ITEMS = 10;
+
     let currentGroups = [];
     let currentPeerReviews = [];
+    let activeHistoryId = null;
     let draggedItem = null;
 
     function parseNames(rawText) {
@@ -480,6 +521,7 @@
 
       const totalParticipants = currentGroups.reduce((sum, g) => sum + g.length, 0);
       renderGroups(currentGroups, totalParticipants);
+      updateActiveGroupHistory();
     }
 
     function renderGroups(groups, totalParticipants) {
@@ -636,6 +678,13 @@
       }
 
       renderGroups(currentGroups, names.length);
+
+      addHistoryEntry({
+        type: 'groups',
+        names,
+        mode,
+        groups: currentGroups.map(g => [...g])
+      });
     }
 
     namesInput.addEventListener('input', updateNameCount);
@@ -906,6 +955,22 @@
 
       currentPeerReviews = buildPeerReviewAssignments(names, reviewerCount, substituteCount);
       renderPeerReviews(currentPeerReviews, reviewerCount, substituteCount);
+
+      addHistoryEntry({
+        type: 'peer-review',
+        names,
+        reviewerCount,
+        substituteCount,
+        assignments: currentPeerReviews.map(entry => ({
+          idx: entry.idx,
+          student: entry.student,
+          reviewers: [...entry.reviewers],
+          reviewerEntries: entry.reviewerEntries.map(r => ({ ...r })),
+          substitutes: [...entry.substitutes],
+          substituteEntries: entry.substituteEntries.map(s => ({ ...s })),
+          reviewsToDo: entry.reviewsToDo
+        }))
+      });
     }
 
     generatePeerReviewBtn.addEventListener('click', generatePeerReviews);
@@ -1057,6 +1122,195 @@
         closeMoodleModal();
       }
     });
+
+    function loadHistory() {
+      try {
+        const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveHistory(items) {
+      try {
+        localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(items.slice(0, MAX_HISTORY_ITEMS)));
+      } catch {
+        // Ignorar si localStorage no está disponible o sin espacio
+      }
+    }
+
+    function addHistoryEntry(entryData) {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const entry = {
+        id,
+        createdAt: new Date().toISOString(),
+        ...entryData
+      };
+      const items = [entry, ...loadHistory()].slice(0, MAX_HISTORY_ITEMS);
+      activeHistoryId = id;
+      saveHistory(items);
+      renderHistory();
+    }
+
+    function updateActiveGroupHistory() {
+      if (!activeHistoryId) return;
+      const items = loadHistory();
+      const target = items.find(item => item.id === activeHistoryId && item.type === 'groups');
+      if (!target) return;
+      target.groups = currentGroups.map(g => [...g]);
+      saveHistory(items);
+      renderHistory();
+    }
+
+    function formatHistoryDate(isoString) {
+      try {
+        const date = new Date(isoString);
+        return date.toLocaleString('es-ES', {
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit'
+        });
+      } catch {
+        return '';
+      }
+    }
+
+    function describeHistoryEntry(entry) {
+      if (entry.type === 'groups') {
+        const nonEmptyCount = entry.groups.filter(g => g.length > 0).length;
+        const modeLabel = entry.mode === 'auto' ? 'auto' : `de ${entry.mode}`;
+        return `${entry.names.length} participantes · ${nonEmptyCount} ${nonEmptyCount === 1 ? 'equipo' : 'equipos'} (${modeLabel})`;
+      }
+      const supText = entry.substituteCount > 0
+        ? ` + ${entry.substituteCount} ${entry.substituteCount === 1 ? 'suplente' : 'suplentes'}`
+        : '';
+      return `${entry.names.length} alumnos · ${entry.reviewerCount} revisores${supText}`;
+    }
+
+    function restoreHistoryEntry(id) {
+      const entry = loadHistory().find(item => item.id === id);
+      if (!entry) return;
+
+      hideError();
+      activeHistoryId = entry.id;
+      namesInput.value = entry.names.join('\n');
+      updateNameCount();
+
+      if (entry.type === 'groups') {
+        groupSizeSelect.value = entry.mode;
+        modeHelp.textContent = entry.mode === 'auto'
+          ? 'Reparte los participantes en equipos equilibrados (igual tamaño o ±1).'
+          : `Agrupa de ${entry.mode} en ${entry.mode} participantes al azar.`;
+        currentGroups = entry.groups.map(g => [...g]);
+        const totalParticipants = currentGroups.reduce((sum, g) => sum + g.length, 0);
+        renderGroups(currentGroups, totalParticipants);
+      } else {
+        reviewersCountSelect.value = String(entry.reviewerCount);
+        substitutesCountSelect.value = String(entry.substituteCount || 0);
+        currentPeerReviews = entry.assignments.map(a => ({
+          idx: a.idx,
+          student: a.student,
+          reviewers: [...a.reviewers],
+          reviewerEntries: a.reviewerEntries.map(r => ({ ...r })),
+          substitutes: [...(a.substitutes || [])],
+          substituteEntries: (a.substituteEntries || []).map(s => ({ ...s })),
+          reviewsToDo: a.reviewsToDo
+        }));
+        renderPeerReviews(currentPeerReviews, entry.reviewerCount, entry.substituteCount || 0);
+      }
+
+      renderHistory();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function deleteHistoryEntry(id) {
+      const items = loadHistory().filter(item => item.id !== id);
+      if (activeHistoryId === id) activeHistoryId = null;
+      saveHistory(items);
+      renderHistory();
+    }
+
+    function renderHistory() {
+      const items = loadHistory();
+      historyCountTag.textContent = `${items.length} / ${MAX_HISTORY_ITEMS}`;
+      historyList.innerHTML = '';
+
+      if (items.length === 0) {
+        historyEmptyText.classList.remove('is-hidden');
+        clearHistoryBtn.classList.add('is-hidden');
+        return;
+      }
+
+      historyEmptyText.classList.add('is-hidden');
+      clearHistoryBtn.classList.remove('is-hidden');
+
+      items.forEach(entry => {
+        const row = document.createElement('div');
+        row.className = 'history-item is-flex is-justify-content-space-between is-align-items-center is-flex-wrap-wrap';
+        if (entry.id === activeHistoryId) {
+          row.classList.add('is-active-entry');
+        }
+        row.style.gap = '0.5rem';
+
+        const left = document.createElement('div');
+        left.className = 'is-flex is-align-items-center is-flex-wrap-wrap';
+        left.style.gap = '0.5rem';
+
+        const typeTag = document.createElement('span');
+        typeTag.className = entry.type === 'groups'
+          ? 'tag is-primary is-light'
+          : 'tag is-info is-light';
+        typeTag.textContent = entry.type === 'groups' ? 'Grupos' : 'Revisión de pares';
+
+        const dateSpan = document.createElement('span');
+        dateSpan.className = 'is-size-7 has-text-grey';
+        dateSpan.textContent = formatHistoryDate(entry.createdAt);
+
+        const descSpan = document.createElement('span');
+        descSpan.className = 'is-size-7 has-text-weight-medium has-text-grey-dark';
+        descSpan.textContent = describeHistoryEntry(entry);
+
+        left.appendChild(typeTag);
+        left.appendChild(dateSpan);
+        left.appendChild(descSpan);
+
+        const right = document.createElement('div');
+        right.className = 'is-flex is-align-items-center';
+        right.style.gap = '0.5rem';
+
+        const loadBtn = document.createElement('button');
+        loadBtn.type = 'button';
+        loadBtn.className = 'button is-small is-link is-light';
+        loadBtn.textContent = 'Cargar';
+        loadBtn.addEventListener('click', () => restoreHistoryEntry(entry.id));
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'delete is-small';
+        delBtn.ariaLabel = 'Eliminar del historial';
+        delBtn.title = 'Eliminar del historial';
+        delBtn.addEventListener('click', () => deleteHistoryEntry(entry.id));
+
+        right.appendChild(loadBtn);
+        right.appendChild(delBtn);
+
+        row.appendChild(left);
+        row.appendChild(right);
+        historyList.appendChild(row);
+      });
+    }
+
+    clearHistoryBtn.addEventListener('click', () => {
+      activeHistoryId = null;
+      saveHistory([]);
+      renderHistory();
+    });
+
+    renderHistory();
   </script>
 </body>
 </html>
