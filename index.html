@@ -177,6 +177,13 @@
               </p>
             </div>
 
+            <div class="field">
+              <label class="checkbox is-size-7">
+                <input id="includeSubstituteCheckbox" type="checkbox" checked>
+                Añadir columna de <strong>Suplente</strong> (un alumno distinto y equitativo por fila)
+              </label>
+            </div>
+
             <div class="field mt-3">
               <div class="control">
                 <button id="generatePeerReviewBtn" type="button" class="button is-info is-fullwidth has-text-weight-semibold">
@@ -355,6 +362,7 @@
     const groupsGrid = document.getElementById('groupsGrid');
 
     const reviewersCountSelect = document.getElementById('reviewersCountSelect');
+    const includeSubstituteCheckbox = document.getElementById('includeSubstituteCheckbox');
     const generatePeerReviewBtn = document.getElementById('generatePeerReviewBtn');
     const peerReviewContainer = document.getElementById('peerReviewContainer');
     const peerReviewSummary = document.getElementById('peerReviewSummary');
@@ -698,18 +706,29 @@
      * - Cada alumno recibe exactamente `reviewerCount` revisiones y realiza exactamente `reviewerCount`.
      * - Cuando es posible (N >= 2k + 1), evita también revisiones recíprocas (A <-> B).
      */
-    function buildPeerReviewAssignments(names, reviewerCount) {
+    function buildPeerReviewAssignments(names, reviewerCount, includeSubstitute) {
       const n = names.length;
+      const totalSlots = reviewerCount + (includeSubstitute ? 1 : 0);
       const shuffledIndices = shuffleArray(Array.from({ length: n }, (_, i) => i));
 
-      let offsets = [];
-      if (n >= 2 * reviewerCount + 1) {
+      let allOffsets = [];
+      if (n >= 2 * totalSlots + 1) {
+        const half = Math.floor((n - 1) / 2);
+        const baseOffsets = shuffleArray(Array.from({ length: half }, (_, i) => i + 1)).slice(0, totalSlots);
+        allOffsets = baseOffsets.map(d => (Math.random() < 0.5 ? d : n - d));
+      } else if (n >= 2 * reviewerCount + 1) {
         const half = Math.floor((n - 1) / 2);
         const baseOffsets = shuffleArray(Array.from({ length: half }, (_, i) => i + 1)).slice(0, reviewerCount);
-        offsets = baseOffsets.map(d => (Math.random() < 0.5 ? d : n - d));
+        const mainOffsets = baseOffsets.map(d => (Math.random() < 0.5 ? d : n - d));
+        const used = new Set(mainOffsets);
+        const remaining = shuffleArray(Array.from({ length: n - 1 }, (_, i) => i + 1).filter(d => !used.has(d)));
+        allOffsets = includeSubstitute ? [...mainOffsets, remaining[0]] : mainOffsets;
       } else {
-        offsets = shuffleArray(Array.from({ length: n - 1 }, (_, i) => i + 1)).slice(0, reviewerCount);
+        allOffsets = shuffleArray(Array.from({ length: n - 1 }, (_, i) => i + 1)).slice(0, totalSlots);
       }
+
+      const reviewerOffsets = allOffsets.slice(0, reviewerCount);
+      const substituteOffset = includeSubstitute ? allOffsets[reviewerCount] : null;
 
       const assignmentsByOrigIdx = new Array(n);
       const assignedAsReviewerCount = new Array(n).fill(0);
@@ -717,17 +736,25 @@
       for (let pos = 0; pos < n; pos++) {
         const studentIdx = shuffledIndices[pos];
         const reviewerEntries = shuffleArray(
-          offsets.map(d => {
+          reviewerOffsets.map(d => {
             const revIdx = shuffledIndices[(pos + d) % n];
             assignedAsReviewerCount[revIdx] += 1;
             return { idx: revIdx, name: names[revIdx] };
           })
         );
+
+        let substituteEntry = null;
+        if (substituteOffset !== null) {
+          const subIdx = shuffledIndices[(pos + substituteOffset) % n];
+          substituteEntry = { idx: subIdx, name: names[subIdx] };
+        }
+
         assignmentsByOrigIdx[studentIdx] = {
           idx: studentIdx,
           student: names[studentIdx],
           reviewers: reviewerEntries.map(r => r.name),
-          reviewerEntries
+          reviewerEntries,
+          substitute: substituteEntry
         };
       }
 
@@ -744,7 +771,7 @@
       });
     }
 
-    function renderPeerReviews(assignments, reviewerCount) {
+    function renderPeerReviews(assignments, reviewerCount, includeSubstitute) {
       peerReviewHead.innerHTML = '';
       peerReviewBody.innerHTML = '';
 
@@ -764,10 +791,18 @@
         headRow.appendChild(thRev);
       }
 
+      if (includeSubstitute) {
+        const thSub = document.createElement('th');
+        thSub.textContent = 'Suplente';
+        headRow.appendChild(thSub);
+      }
+
       const thLoad = document.createElement('th');
       thLoad.className = 'has-text-centered';
       thLoad.textContent = 'Revisa';
-      thLoad.title = 'Número de trabajos que revisa este alumno';
+      thLoad.title = includeSubstitute
+        ? 'Trabajos asignados como revisor titular (+1 como suplente)'
+        : 'Número de trabajos que revisa este alumno';
       headRow.appendChild(thLoad);
 
       peerReviewHead.appendChild(headRow);
@@ -798,18 +833,30 @@
           tr.appendChild(tdRev);
         });
 
+        if (includeSubstitute && entry.substitute) {
+          const tdSub = document.createElement('td');
+          tdSub.className = 'peer-cell has-text-grey-dark is-italic';
+          tdSub.dataset.studentIdx = entry.substitute.idx;
+          tdSub.textContent = entry.substitute.name;
+          tdSub.addEventListener('mouseenter', () => highlightStudentInPeerTable(entry.substitute.idx));
+          tdSub.addEventListener('mouseleave', () => highlightStudentInPeerTable(null));
+          tr.appendChild(tdSub);
+        }
+
         const tdLoad = document.createElement('td');
         tdLoad.className = 'has-text-centered';
         const loadTag = document.createElement('span');
         loadTag.className = 'tag is-success is-light';
-        loadTag.textContent = entry.reviewsToDo;
+        loadTag.textContent = includeSubstitute ? `${entry.reviewsToDo} + 1 sup.` : entry.reviewsToDo;
         tdLoad.appendChild(loadTag);
         tr.appendChild(tdLoad);
 
         peerReviewBody.appendChild(tr);
       });
 
-      peerReviewSummary.textContent = `${assignments.length} alumnos · ${reviewerCount} revisores por alumno (reparto exacto: cada alumno revisa ${reviewerCount})`;
+      peerReviewSummary.textContent = includeSubstitute
+        ? `${assignments.length} alumnos · ${reviewerCount} revisores + 1 suplente (cada alumno revisa ${reviewerCount} y es suplente 1 vez)`
+        : `${assignments.length} alumnos · ${reviewerCount} revisores por alumno (reparto exacto: cada alumno revisa ${reviewerCount})`;
 
       emptyState.classList.add('is-hidden');
       resultsContainer.classList.add('is-hidden');
@@ -820,9 +867,12 @@
       hideError();
       const names = parseNames(namesInput.value);
       const reviewerCount = parseInt(reviewersCountSelect.value, 10);
+      const includeSubstitute = includeSubstituteCheckbox.checked;
+      const minRequired = reviewerCount + 1 + (includeSubstitute ? 1 : 0);
 
-      if (names.length < reviewerCount + 1) {
-        showError(`Se necesitan al menos ${reviewerCount + 1} alumnos para asignar ${reviewerCount} revisores por alumno.`);
+      if (names.length < minRequired) {
+        const extraText = includeSubstitute ? ' + 1 suplente' : '';
+        showError(`Se necesitan al menos ${minRequired} alumnos para asignar ${reviewerCount} revisores${extraText} por alumno.`);
         return;
       }
 
@@ -837,8 +887,8 @@
         showError(`Aviso: hay nombres repetidos en el listado (${[...duplicates].join(', ')}), por lo que contarán varias veces.`);
       }
 
-      currentPeerReviews = buildPeerReviewAssignments(names, reviewerCount);
-      renderPeerReviews(currentPeerReviews, reviewerCount);
+      currentPeerReviews = buildPeerReviewAssignments(names, reviewerCount, includeSubstitute);
+      renderPeerReviews(currentPeerReviews, reviewerCount, includeSubstitute);
     }
 
     generatePeerReviewBtn.addEventListener('click', generatePeerReviews);
@@ -850,11 +900,25 @@
       }
     });
 
+    includeSubstituteCheckbox.addEventListener('change', () => {
+      if (!peerReviewContainer.classList.contains('is-hidden')) {
+        generatePeerReviews();
+      }
+    });
+
     copyPeerReviewBtn.addEventListener('click', async () => {
       if (!currentPeerReviews.length) return;
       const reviewerCount = currentPeerReviews[0].reviewers.length;
-      const header = ['Alumno', ...Array.from({ length: reviewerCount }, (_, i) => `Revisor ${i + 1}`)].join('\t');
-      const lines = currentPeerReviews.map(entry => [entry.student, ...entry.reviewers].join('\t'));
+      const hasSubstitute = Boolean(currentPeerReviews[0].substitute);
+      const headerCols = ['Alumno', ...Array.from({ length: reviewerCount }, (_, i) => `Revisor ${i + 1}`)];
+      if (hasSubstitute) headerCols.push('Suplente');
+      const header = headerCols.join('\t');
+
+      const lines = currentPeerReviews.map(entry => {
+        const cols = [entry.student, ...entry.reviewers];
+        if (hasSubstitute && entry.substitute) cols.push(entry.substitute.name);
+        return cols.join('\t');
+      });
       const text = [header, ...lines].join('\n');
 
       try {
