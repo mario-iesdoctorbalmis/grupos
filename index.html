@@ -90,6 +90,22 @@
       color: #0b4f71;
       font-weight: 600;
     }
+    .peer-draggable {
+      cursor: grab;
+      user-select: none;
+    }
+    .peer-draggable:active {
+      cursor: grabbing;
+    }
+    .peer-draggable.is-dragging {
+      opacity: 0.45;
+      background-color: #eef3fc !important;
+    }
+    .peer-draggable.is-swap-target {
+      outline: 2px dashed var(--bulma-info);
+      outline-offset: -2px;
+      background-color: #eaf6ff !important;
+    }
     .history-item {
       padding: 0.65rem 0.75rem;
       border-bottom: 1px solid #f0f2f5;
@@ -277,6 +293,9 @@
               </div>
             </div>
 
+            <p class="help has-text-grey mb-3">
+              Arrastra y suelta un revisor o suplente sobre otro para intercambiarlos.
+            </p>
             <div class="box p-0">
               <div class="table-container">
                 <table class="table is-fullwidth is-striped is-hoverable mb-0">
@@ -435,6 +454,7 @@
     let currentPeerReviews = [];
     let activeHistoryId = null;
     let draggedItem = null;
+    let draggedPeerSlot = null;
 
     function parseNames(rawText) {
       return rawText
@@ -818,12 +838,139 @@
 
       assignmentsByOrigIdx.forEach((entry, i) => {
         entry.reviewsToDo = assignedAsReviewerCount[i];
+        entry.subsToDo = substituteCount;
       });
 
       return assignmentsByOrigIdx;
     }
 
+    function recalculatePeerReviewLoads(assignments) {
+      const n = assignments.length;
+      const revCounts = new Array(n).fill(0);
+      const subCounts = new Array(n).fill(0);
+
+      assignments.forEach(entry => {
+        entry.reviewers = entry.reviewerEntries.map(r => r.name);
+        entry.substitutes = entry.substituteEntries.map(s => s.name);
+        entry.reviewerEntries.forEach(r => {
+          if (r.idx >= 0 && r.idx < n) revCounts[r.idx] += 1;
+        });
+        entry.substituteEntries.forEach(s => {
+          if (s.idx >= 0 && s.idx < n) subCounts[s.idx] += 1;
+        });
+      });
+
+      assignments.forEach((entry, i) => {
+        entry.reviewsToDo = revCounts[i];
+        entry.subsToDo = subCounts[i];
+      });
+    }
+
+    function getPeerSlotArray(entry, slotType) {
+      return slotType === 'reviewer' ? entry.reviewerEntries : entry.substituteEntries;
+    }
+
+    function swapPeerSlots(from, to) {
+      if (from.rowIdx === to.rowIdx && from.slotType === to.slotType && from.slotIdx === to.slotIdx) {
+        return;
+      }
+
+      hideError();
+      const fromRow = currentPeerReviews[from.rowIdx];
+      const toRow = currentPeerReviews[to.rowIdx];
+      const fromArr = getPeerSlotArray(fromRow, from.slotType);
+      const toArr = getPeerSlotArray(toRow, to.slotType);
+
+      const personA = fromArr[from.slotIdx];
+      const personB = toArr[to.slotIdx];
+
+      if (from.rowIdx !== to.rowIdx) {
+        const toRowOtherIds = new Set([
+          toRow.idx,
+          ...toRow.reviewerEntries.filter((_, i) => !(to.slotType === 'reviewer' && i === to.slotIdx)).map(r => r.idx),
+          ...toRow.substituteEntries.filter((_, i) => !(to.slotType === 'substitute' && i === to.slotIdx)).map(s => s.idx)
+        ]);
+        if (toRowOtherIds.has(personA.idx)) {
+          showError(`No se puede intercambiar: ${personA.name} ya está en la fila de ${toRow.student}.`);
+          return;
+        }
+
+        const fromRowOtherIds = new Set([
+          fromRow.idx,
+          ...fromRow.reviewerEntries.filter((_, i) => !(from.slotType === 'reviewer' && i === from.slotIdx)).map(r => r.idx),
+          ...fromRow.substituteEntries.filter((_, i) => !(from.slotType === 'substitute' && i === from.slotIdx)).map(s => s.idx)
+        ]);
+        if (fromRowOtherIds.has(personB.idx)) {
+          showError(`No se puede intercambiar: ${personB.name} ya está en la fila de ${fromRow.student}.`);
+          return;
+        }
+      }
+
+      fromArr[from.slotIdx] = personB;
+      toArr[to.slotIdx] = personA;
+
+      recalculatePeerReviewLoads(currentPeerReviews);
+      const reviewerCount = currentPeerReviews[0].reviewerEntries.length;
+      const substituteCount = currentPeerReviews[0].substituteEntries.length;
+      renderPeerReviews(currentPeerReviews, reviewerCount, substituteCount);
+      updateActivePeerReviewHistory();
+    }
+
+    function clearPeerSwapIndicators() {
+      peerReviewBody.querySelectorAll('.peer-draggable.is-swap-target').forEach(el => {
+        el.classList.remove('is-swap-target');
+      });
+    }
+
+    function attachPeerDragHandlers(td, rowIdx, slotType, slotIdx, person) {
+      td.draggable = true;
+      td.classList.add('peer-draggable');
+      td.title = 'Arrastra y suelta sobre otro revisor o suplente para intercambiar';
+
+      td.addEventListener('dragstart', (e) => {
+        draggedPeerSlot = { rowIdx, slotType, slotIdx };
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', person.name);
+        highlightStudentInPeerTable(null);
+        requestAnimationFrame(() => td.classList.add('is-dragging'));
+      });
+
+      td.addEventListener('dragover', (e) => {
+        if (!draggedPeerSlot) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        clearPeerSwapIndicators();
+        if (
+          draggedPeerSlot.rowIdx !== rowIdx ||
+          draggedPeerSlot.slotType !== slotType ||
+          draggedPeerSlot.slotIdx !== slotIdx
+        ) {
+          td.classList.add('is-swap-target');
+        }
+      });
+
+      td.addEventListener('dragleave', () => {
+        td.classList.remove('is-swap-target');
+      });
+
+      td.addEventListener('drop', (e) => {
+        if (!draggedPeerSlot) return;
+        e.preventDefault();
+        const from = draggedPeerSlot;
+        draggedPeerSlot = null;
+        clearPeerSwapIndicators();
+        swapPeerSlots(from, { rowIdx, slotType, slotIdx });
+      });
+
+      td.addEventListener('dragend', () => {
+        draggedPeerSlot = null;
+        td.classList.remove('is-dragging');
+        clearPeerSwapIndicators();
+      });
+    }
+
     function highlightStudentInPeerTable(studentIdx) {
+      if (draggedPeerSlot) return;
       peerReviewBody.querySelectorAll('.peer-cell').forEach(cell => {
         cell.classList.toggle('is-highlighted', studentIdx !== null && cell.dataset.studentIdx === String(studentIdx));
       });
@@ -881,23 +1028,25 @@
         tdStudent.addEventListener('mouseleave', () => highlightStudentInPeerTable(null));
         tr.appendChild(tdStudent);
 
-        entry.reviewerEntries.forEach(reviewer => {
+        entry.reviewerEntries.forEach((reviewer, rIdx) => {
           const tdRev = document.createElement('td');
           tdRev.className = 'peer-cell';
           tdRev.dataset.studentIdx = reviewer.idx;
           tdRev.textContent = reviewer.name;
           tdRev.addEventListener('mouseenter', () => highlightStudentInPeerTable(reviewer.idx));
           tdRev.addEventListener('mouseleave', () => highlightStudentInPeerTable(null));
+          attachPeerDragHandlers(tdRev, idx, 'reviewer', rIdx, reviewer);
           tr.appendChild(tdRev);
         });
 
-        entry.substituteEntries.forEach(sub => {
+        entry.substituteEntries.forEach((sub, sIdx) => {
           const tdSub = document.createElement('td');
           tdSub.className = 'peer-cell has-text-grey-dark is-italic';
           tdSub.dataset.studentIdx = sub.idx;
           tdSub.textContent = sub.name;
           tdSub.addEventListener('mouseenter', () => highlightStudentInPeerTable(sub.idx));
           tdSub.addEventListener('mouseleave', () => highlightStudentInPeerTable(null));
+          attachPeerDragHandlers(tdSub, idx, 'substitute', sIdx, sub);
           tr.appendChild(tdSub);
         });
 
@@ -905,8 +1054,9 @@
         tdLoad.className = 'has-text-centered';
         const loadTag = document.createElement('span');
         loadTag.className = 'tag is-success is-light';
+        const subsCountForStudent = typeof entry.subsToDo === 'number' ? entry.subsToDo : substituteCount;
         loadTag.textContent = substituteCount > 0
-          ? `${entry.reviewsToDo} + ${substituteCount} sup.`
+          ? `${entry.reviewsToDo} + ${subsCountForStudent} sup.`
           : entry.reviewsToDo;
         tdLoad.appendChild(loadTag);
         tr.appendChild(tdLoad);
@@ -1161,6 +1311,25 @@
       const target = items.find(item => item.id === activeHistoryId && item.type === 'groups');
       if (!target) return;
       target.groups = currentGroups.map(g => [...g]);
+      saveHistory(items);
+      renderHistory();
+    }
+
+    function updateActivePeerReviewHistory() {
+      if (!activeHistoryId) return;
+      const items = loadHistory();
+      const target = items.find(item => item.id === activeHistoryId && item.type === 'peer-review');
+      if (!target) return;
+      target.assignments = currentPeerReviews.map(entry => ({
+        idx: entry.idx,
+        student: entry.student,
+        reviewers: [...entry.reviewers],
+        reviewerEntries: entry.reviewerEntries.map(r => ({ ...r })),
+        substitutes: [...entry.substitutes],
+        substituteEntries: entry.substituteEntries.map(s => ({ ...s })),
+        reviewsToDo: entry.reviewsToDo,
+        subsToDo: entry.subsToDo
+      }));
       saveHistory(items);
       renderHistory();
     }
