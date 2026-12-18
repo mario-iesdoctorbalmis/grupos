@@ -82,6 +82,14 @@
       padding: 0.75rem;
       white-space: pre;
     }
+    .peer-cell {
+      transition: background-color 0.12s ease;
+    }
+    .peer-cell.is-highlighted {
+      background-color: #dff4ff !important;
+      color: #0b4f71;
+      font-weight: 600;
+    }
   </style>
 </head>
 <body>
@@ -704,18 +712,36 @@
       }
 
       const assignmentsByOrigIdx = new Array(n);
+      const assignedAsReviewerCount = new Array(n).fill(0);
+
       for (let pos = 0; pos < n; pos++) {
         const studentIdx = shuffledIndices[pos];
-        const reviewers = shuffleArray(
-          offsets.map(d => names[shuffledIndices[(pos + d) % n]])
+        const reviewerEntries = shuffleArray(
+          offsets.map(d => {
+            const revIdx = shuffledIndices[(pos + d) % n];
+            assignedAsReviewerCount[revIdx] += 1;
+            return { idx: revIdx, name: names[revIdx] };
+          })
         );
         assignmentsByOrigIdx[studentIdx] = {
+          idx: studentIdx,
           student: names[studentIdx],
-          reviewers
+          reviewers: reviewerEntries.map(r => r.name),
+          reviewerEntries
         };
       }
 
+      assignmentsByOrigIdx.forEach((entry, i) => {
+        entry.reviewsToDo = assignedAsReviewerCount[i];
+      });
+
       return assignmentsByOrigIdx;
+    }
+
+    function highlightStudentInPeerTable(studentIdx) {
+      peerReviewBody.querySelectorAll('.peer-cell').forEach(cell => {
+        cell.classList.toggle('is-highlighted', studentIdx !== null && cell.dataset.studentIdx === String(studentIdx));
+      });
     }
 
     function renderPeerReviews(assignments, reviewerCount) {
@@ -737,6 +763,13 @@
         thRev.textContent = `Revisor ${r}`;
         headRow.appendChild(thRev);
       }
+
+      const thLoad = document.createElement('th');
+      thLoad.className = 'has-text-centered';
+      thLoad.textContent = 'Revisa';
+      thLoad.title = 'Número de trabajos que revisa este alumno';
+      headRow.appendChild(thLoad);
+
       peerReviewHead.appendChild(headRow);
 
       assignments.forEach((entry, idx) => {
@@ -748,20 +781,35 @@
         tr.appendChild(tdNum);
 
         const tdStudent = document.createElement('td');
-        tdStudent.className = 'has-text-weight-semibold';
+        tdStudent.className = 'has-text-weight-semibold peer-cell';
+        tdStudent.dataset.studentIdx = entry.idx;
         tdStudent.textContent = entry.student;
+        tdStudent.addEventListener('mouseenter', () => highlightStudentInPeerTable(entry.idx));
+        tdStudent.addEventListener('mouseleave', () => highlightStudentInPeerTable(null));
         tr.appendChild(tdStudent);
 
-        entry.reviewers.forEach(reviewer => {
+        entry.reviewerEntries.forEach(reviewer => {
           const tdRev = document.createElement('td');
-          tdRev.textContent = reviewer;
+          tdRev.className = 'peer-cell';
+          tdRev.dataset.studentIdx = reviewer.idx;
+          tdRev.textContent = reviewer.name;
+          tdRev.addEventListener('mouseenter', () => highlightStudentInPeerTable(reviewer.idx));
+          tdRev.addEventListener('mouseleave', () => highlightStudentInPeerTable(null));
           tr.appendChild(tdRev);
         });
+
+        const tdLoad = document.createElement('td');
+        tdLoad.className = 'has-text-centered';
+        const loadTag = document.createElement('span');
+        loadTag.className = 'tag is-success is-light';
+        loadTag.textContent = entry.reviewsToDo;
+        tdLoad.appendChild(loadTag);
+        tr.appendChild(tdLoad);
 
         peerReviewBody.appendChild(tr);
       });
 
-      peerReviewSummary.textContent = `${assignments.length} alumnos · ${reviewerCount} revisores por alumno`;
+      peerReviewSummary.textContent = `${assignments.length} alumnos · ${reviewerCount} revisores por alumno (reparto exacto: cada alumno revisa ${reviewerCount})`;
 
       emptyState.classList.add('is-hidden');
       resultsContainer.classList.add('is-hidden');
@@ -776,6 +824,17 @@
       if (names.length < reviewerCount + 1) {
         showError(`Se necesitan al menos ${reviewerCount + 1} alumnos para asignar ${reviewerCount} revisores por alumno.`);
         return;
+      }
+
+      const seen = new Set();
+      const duplicates = new Set();
+      names.forEach(name => {
+        const key = name.toLowerCase();
+        if (seen.has(key)) duplicates.add(name);
+        seen.add(key);
+      });
+      if (duplicates.size > 0) {
+        showError(`Aviso: hay nombres repetidos en el listado (${[...duplicates].join(', ')}), por lo que contarán varias veces.`);
       }
 
       currentPeerReviews = buildPeerReviewAssignments(names, reviewerCount);
