@@ -106,6 +106,13 @@
       outline-offset: -2px;
       background-color: #eaf6ff !important;
     }
+    .peer-draggable.is-swap-invalid {
+      background-color: #fde8e8 !important;
+      color: #b91c1c !important;
+      outline: 1px solid #f5b5b5;
+      outline-offset: -1px;
+      cursor: not-allowed;
+    }
     .history-item {
       padding: 0.65rem 0.75rem;
       border-bottom: 1px solid #f0f2f5;
@@ -870,12 +877,9 @@
       return slotType === 'reviewer' ? entry.reviewerEntries : entry.substituteEntries;
     }
 
-    function swapPeerSlots(from, to) {
-      if (from.rowIdx === to.rowIdx && from.slotType === to.slotType && from.slotIdx === to.slotIdx) {
-        return;
-      }
+    function getPeerSwapConflict(from, to) {
+      if (from.rowIdx === to.rowIdx) return null;
 
-      hideError();
       const fromRow = currentPeerReviews[from.rowIdx];
       const toRow = currentPeerReviews[to.rowIdx];
       const fromArr = getPeerSlotArray(fromRow, from.slotType);
@@ -884,28 +888,44 @@
       const personA = fromArr[from.slotIdx];
       const personB = toArr[to.slotIdx];
 
-      if (from.rowIdx !== to.rowIdx) {
-        const toRowOtherIds = new Set([
-          toRow.idx,
-          ...toRow.reviewerEntries.filter((_, i) => !(to.slotType === 'reviewer' && i === to.slotIdx)).map(r => r.idx),
-          ...toRow.substituteEntries.filter((_, i) => !(to.slotType === 'substitute' && i === to.slotIdx)).map(s => s.idx)
-        ]);
-        if (toRowOtherIds.has(personA.idx)) {
-          showError(`No se puede intercambiar: ${personA.name} ya está en la fila de ${toRow.student}.`);
-          return;
-        }
-
-        const fromRowOtherIds = new Set([
-          fromRow.idx,
-          ...fromRow.reviewerEntries.filter((_, i) => !(from.slotType === 'reviewer' && i === from.slotIdx)).map(r => r.idx),
-          ...fromRow.substituteEntries.filter((_, i) => !(from.slotType === 'substitute' && i === from.slotIdx)).map(s => s.idx)
-        ]);
-        if (fromRowOtherIds.has(personB.idx)) {
-          showError(`No se puede intercambiar: ${personB.name} ya está en la fila de ${fromRow.student}.`);
-          return;
-        }
+      const toRowOtherIds = new Set([
+        toRow.idx,
+        ...toRow.reviewerEntries.filter((_, i) => !(to.slotType === 'reviewer' && i === to.slotIdx)).map(r => r.idx),
+        ...toRow.substituteEntries.filter((_, i) => !(to.slotType === 'substitute' && i === to.slotIdx)).map(s => s.idx)
+      ]);
+      if (toRowOtherIds.has(personA.idx)) {
+        return `No se puede intercambiar: ${personA.name} ya está en la fila de ${toRow.student}.`;
       }
 
+      const fromRowOtherIds = new Set([
+        fromRow.idx,
+        ...fromRow.reviewerEntries.filter((_, i) => !(from.slotType === 'reviewer' && i === from.slotIdx)).map(r => r.idx),
+        ...fromRow.substituteEntries.filter((_, i) => !(from.slotType === 'substitute' && i === from.slotIdx)).map(s => s.idx)
+      ]);
+      if (fromRowOtherIds.has(personB.idx)) {
+        return `No se puede intercambiar: ${personB.name} ya está en la fila de ${fromRow.student}.`;
+      }
+
+      return null;
+    }
+
+    function swapPeerSlots(from, to) {
+      if (from.rowIdx === to.rowIdx && from.slotType === to.slotType && from.slotIdx === to.slotIdx) {
+        return;
+      }
+
+      hideError();
+      const conflict = getPeerSwapConflict(from, to);
+      if (conflict) {
+        showError(conflict);
+        return;
+      }
+
+      const fromArr = getPeerSlotArray(currentPeerReviews[from.rowIdx], from.slotType);
+      const toArr = getPeerSlotArray(currentPeerReviews[to.rowIdx], to.slotType);
+
+      const personA = fromArr[from.slotIdx];
+      const personB = toArr[to.slotIdx];
       fromArr[from.slotIdx] = personB;
       toArr[to.slotIdx] = personA;
 
@@ -916,15 +936,35 @@
       updateActivePeerReviewHistory();
     }
 
-    function clearPeerSwapIndicators() {
+    function markInvalidPeerSwapTargets(from) {
+      peerReviewBody.querySelectorAll('.peer-draggable').forEach(cell => {
+        const to = {
+          rowIdx: parseInt(cell.dataset.rowIdx, 10),
+          slotType: cell.dataset.slotType,
+          slotIdx: parseInt(cell.dataset.slotIdx, 10)
+        };
+        const isSame = from.rowIdx === to.rowIdx && from.slotType === to.slotType && from.slotIdx === to.slotIdx;
+        cell.classList.toggle('is-swap-invalid', !isSame && getPeerSwapConflict(from, to) !== null);
+      });
+    }
+
+    function clearPeerSwapIndicators(clearInvalid = false) {
       peerReviewBody.querySelectorAll('.peer-draggable.is-swap-target').forEach(el => {
         el.classList.remove('is-swap-target');
       });
+      if (clearInvalid) {
+        peerReviewBody.querySelectorAll('.peer-draggable.is-swap-invalid').forEach(el => {
+          el.classList.remove('is-swap-invalid');
+        });
+      }
     }
 
     function attachPeerDragHandlers(td, rowIdx, slotType, slotIdx, person) {
       td.draggable = true;
       td.classList.add('peer-draggable');
+      td.dataset.rowIdx = rowIdx;
+      td.dataset.slotType = slotType;
+      td.dataset.slotIdx = slotIdx;
       td.title = 'Arrastra y suelta sobre otro revisor o suplente para intercambiar';
 
       td.addEventListener('dragstart', (e) => {
@@ -932,19 +972,30 @@
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData('text/plain', person.name);
         highlightStudentInPeerTable(null);
-        requestAnimationFrame(() => td.classList.add('is-dragging'));
+        requestAnimationFrame(() => {
+          td.classList.add('is-dragging');
+          markInvalidPeerSwapTargets(draggedPeerSlot);
+        });
       });
 
       td.addEventListener('dragover', (e) => {
         if (!draggedPeerSlot) return;
+        const target = { rowIdx, slotType, slotIdx };
+        const isSame =
+          draggedPeerSlot.rowIdx === rowIdx &&
+          draggedPeerSlot.slotType === slotType &&
+          draggedPeerSlot.slotIdx === slotIdx;
+
+        clearPeerSwapIndicators(false);
+
+        if (!isSame && getPeerSwapConflict(draggedPeerSlot, target) !== null) {
+          e.dataTransfer.dropEffect = 'none';
+          return;
+        }
+
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
-        clearPeerSwapIndicators();
-        if (
-          draggedPeerSlot.rowIdx !== rowIdx ||
-          draggedPeerSlot.slotType !== slotType ||
-          draggedPeerSlot.slotIdx !== slotIdx
-        ) {
+        if (!isSame) {
           td.classList.add('is-swap-target');
         }
       });
@@ -958,14 +1009,14 @@
         e.preventDefault();
         const from = draggedPeerSlot;
         draggedPeerSlot = null;
-        clearPeerSwapIndicators();
+        clearPeerSwapIndicators(true);
         swapPeerSlots(from, { rowIdx, slotType, slotIdx });
       });
 
       td.addEventListener('dragend', () => {
         draggedPeerSlot = null;
         td.classList.remove('is-dragging');
-        clearPeerSwapIndicators();
+        clearPeerSwapIndicators(true);
       });
     }
 
